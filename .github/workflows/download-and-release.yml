@@ -115,7 +115,18 @@ jobs:
           max_attempts: 3
           retry_wait_seconds: 30
           command: |
-            yt-dlp \
+            COOKIE_FILE="$RUNNER_TEMP/youtube-cookies.txt"
+            COOKIE_ARGS=()
+            if [ -n "${YOUTUBE_COOKIES:-}" ]; then
+              printf '%s' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
+              chmod 600 "$COOKIE_FILE"
+              COOKIE_ARGS=(--cookies "$COOKIE_FILE")
+              echo "Using YouTube cookies from GitHub Actions secret"
+            else
+              echo "YOUTUBE_COOKIES secret is not set; trying without cookies"
+            fi
+
+            yt-dlp "${COOKIE_ARGS[@]}" \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
@@ -128,6 +139,8 @@ jobs:
               --remux-video mp4 \
               -o "%(title)s.%(ext)s" \
               "${{ github.event.inputs.video_url }}"
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
 
       # ⑥ 1.9GiB以上の動画を時間ベースでMKV分割（再エンコードなし）
       - name: Split oversized videos into MKV segments (time-based)
