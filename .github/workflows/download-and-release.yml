@@ -140,11 +140,11 @@ jobs:
               "${{ github.event.inputs.video_url }}"; then
               echo "Download completed successfully."
               break
+            else
+              STATUS=$?
+              echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 30 seconds..."
+              sleep 30
             fi
-
-            STATUS=$?
-            echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 30 seconds..."
-            sleep 30
           done
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
