@@ -7,6 +7,11 @@ on:
         description: 'YouTube video URL'
         required: true
         type: string
+      proxy_url:
+        description: 'Optional proxy URL for geo-bypass (e.g. socks5://user:pass@br-proxy:1080 or http://... ). Recommended: Brazil exit proxy for BR-only videos. Leave empty to use WARP.'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write   # Release作成・アセットアップロードに必須
@@ -51,19 +56,56 @@ jobs:
             -p 127.0.0.1:4416:4416 \
             brainicism/bgutil-ytdlp-pot-provider
 
-      # ④ Cloudflare WARPをSOCKS5プロキシとして起動
-      - name: Setup Cloudflare WARP proxy
+      # ④ プロキシ決定（カスタム優先、なければWARP）
+      - name: Setup proxy (custom or Cloudflare WARP)
+        id: proxy
         run: |
-          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
-            | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
-            | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
-          sudo apt-get update && sudo apt-get install -y cloudflare-warp
-          warp-cli --accept-tos registration new
-          warp-cli --accept-tos mode proxy
-          warp-cli --accept-tos proxy port 40000
-          warp-cli --accept-tos connect
-          sleep 5
+          CUSTOM_PROXY="${{ github.event.inputs.proxy_url }}"
+          if [ -n "$CUSTOM_PROXY" ]; then
+            echo "Using custom proxy provided by user"
+            echo "PROXY_URL=$CUSTOM_PROXY" >> $GITHUB_OUTPUT
+            echo "PROXY_SOURCE=custom" >> $GITHUB_OUTPUT
+          else
+            echo "No custom proxy → starting Cloudflare WARP as SOCKS5"
+            curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+              | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
+              | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+            sudo apt-get update && sudo apt-get install -y cloudflare-warp
+            warp-cli --accept-tos registration new
+            warp-cli --accept-tos mode proxy
+            warp-cli --accept-tos proxy port 40000
+            warp-cli --accept-tos connect
+            sleep 5
+            echo "PROXY_URL=socks5://127.0.0.1:40000" >> $GITHUB_OUTPUT
+            echo "PROXY_SOURCE=warp" >> $GITHUB_OUTPUT
+          fi
+
+      # 現在の出口IPと国を確認（デバッグ用）
+      - name: Check current exit IP / country
+        run: |
+          echo "Proxy source: ${{ steps.proxy.outputs.PROXY_SOURCE }}"
+          echo "Proxy URL (masked): $(echo '${{ steps.proxy.outputs.PROXY_URL }}' | sed 's/:[^@]*@/:***@/')"
+          echo "--- Checking IP via proxy ---"
+          # curl でプロキシ経由のIPを確認
+          PROXY="${{ steps.proxy.outputs.PROXY_URL }}"
+          if [[ "$PROXY" == socks5* ]]; then
+            # socks5 は curl の --socks5 を使う
+            IP_INFO=$(curl -s --socks5 "${PROXY#socks5://}" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
+          else
+            IP_INFO=$(curl -s -x "$PROXY" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
+          fi
+          echo "$IP_INFO"
+          echo "$IP_INFO" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print(f\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\")
+    if d.get('country') != 'BR':
+        print('⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.')
+except Exception as e:
+    print('Could not parse IP info:', e)
+" || true
 
       # ⑤ ダウンロード（bestquality・サイズ制限なし・リトライ付き）
       - name: Download video (best quality, remux to mp4)
@@ -77,7 +119,9 @@ jobs:
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
-              --proxy "socks5://127.0.0.1:40000" \
+              --proxy "${{ steps.proxy.outputs.PROXY_URL }}" \
+              --geo-bypass-country BR \
+              --xff BR \
               --sleep-interval 5 \
               -f "bestvideo+bestaudio/best" \
               --merge-output-format mp4 \
@@ -139,6 +183,7 @@ jobs:
           name: "YouTube Download ${{ github.run_id }}"
           body: |
             Source: ${{ github.event.inputs.video_url }}
+            Proxy: ${{ steps.proxy.outputs.PROXY_SOURCE }}
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             Split into MKV segments: ${{ steps.split.outputs.SPLIT }}
           files: |
