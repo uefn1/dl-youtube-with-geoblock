@@ -127,6 +127,7 @@ jobs:
             fi
 
             yt-dlp "${COOKIE_ARGS[@]}" \
+              --socket-timeout 120 \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
