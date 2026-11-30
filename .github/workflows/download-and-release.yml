@@ -19,7 +19,7 @@ permissions:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
 
     steps:
       - name: Checkout repository
@@ -87,10 +87,8 @@ jobs:
           echo "Proxy source: ${{ steps.proxy.outputs.PROXY_SOURCE }}"
           echo "Proxy URL (masked): $(echo '${{ steps.proxy.outputs.PROXY_URL }}' | sed 's/:[^@]*@/:***@/')"
           echo "--- Checking IP via proxy ---"
-          # curl でプロキシ経由のIPを確認
           PROXY="${{ steps.proxy.outputs.PROXY_URL }}"
           if [[ "$PROXY" == socks5* ]]; then
-            # socks5 は curl の --socks5 を使う
             IP_INFO=$(curl -s --socks5 "${PROXY#socks5://}" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
           else
             IP_INFO=$(curl -s -x "$PROXY" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
@@ -100,33 +98,33 @@ jobs:
           import sys, json
           try:
               d = json.load(sys.stdin)
-              print(f\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\")
+              print(f\\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\\")
               if d.get('country') != 'BR':
                   print('⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.')
           except Exception as e:
               print('Could not parse IP info:', e)
           " || true
 
-      # ⑤ ダウンロード（bestquality・サイズ制限なし・リトライ付き）
+      # ⑤ ダウンロード（失敗時は30秒待って無期限に再試行）
       - name: Download video (best quality, remux to mp4)
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 45
-          max_attempts: 3
-          retry_wait_seconds: 30
-          command: |
-            COOKIE_FILE="$RUNNER_TEMP/youtube-cookies.txt"
-            COOKIE_ARGS=()
-            if [ -n "${YOUTUBE_COOKIES:-}" ]; then
-              printf '%s' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
-              chmod 600 "$COOKIE_FILE"
-              COOKIE_ARGS=(--cookies "$COOKIE_FILE")
-              echo "Using YouTube cookies from GitHub Actions secret"
-            else
-              echo "YOUTUBE_COOKIES secret is not set; trying without cookies"
-            fi
+        run: |
+          COOKIE_FILE="$RUNNER_TEMP/youtube-cookies.txt"
+          COOKIE_ARGS=()
+          if [ -n "${YOUTUBE_COOKIES:-}" ]; then
+            printf '%s' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
+            chmod 600 "$COOKIE_FILE"
+            COOKIE_ARGS=(--cookies "$COOKIE_FILE")
+            echo "Using YouTube cookies from GitHub Actions secret"
+          else
+            echo "YOUTUBE_COOKIES secret is not set; trying without cookies"
+          fi
 
-            yt-dlp "${COOKIE_ARGS[@]}" \
+          ATTEMPT=0
+          while true; do
+            ATTEMPT=$((ATTEMPT + 1))
+            echo "Download attempt #$ATTEMPT"
+
+            if timeout 45m yt-dlp "${COOKIE_ARGS[@]}" \
               --socket-timeout 120 \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
@@ -139,7 +137,15 @@ jobs:
               --merge-output-format mp4 \
               --remux-video mp4 \
               -o "%(title)s.%(ext)s" \
-              "${{ github.event.inputs.video_url }}"
+              "${{ github.event.inputs.video_url }}"; then
+              echo "Download completed successfully."
+              break
+            fi
+
+            STATUS=$?
+            echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 30 seconds..."
+            sleep 30
+          done
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
 
@@ -148,8 +154,8 @@ jobs:
         id: split
         run: |
           shopt -s nullglob
-          LIMIT=$((1900 * 1024 * 1024))      # 約1.9GiB（分割要否のしきい値）
-          TARGET=$((1700 * 1024 * 1024))     # 1セグメントの目標サイズ（1.7GiB、安全マージン）
+          LIMIT=$((1900 * 1024 * 1024))
+          TARGET=$((1700 * 1024 * 1024))
           SPLIT_ANY=false
 
           for INPUT in *.mp4 *.webm *.mkv; do
@@ -162,12 +168,10 @@ jobs:
               continue
             fi
 
-            # 動画の長さ（秒）を取得
             DURATION=$(ffprobe -v error \
               -show_entries format=duration \
               -of default=noprint_wrappers=1:nokey=1 "$INPUT")
 
-            # 目標サイズに収まるセグメント秒数を計算（最低10秒）
             SEG_TIME=$(awk -v d="$DURATION" -v s="$SIZE" -v t="$TARGET" \
               'BEGIN { st = d * (t / s); if (st < 10) st = 10; printf "%.2f", st }')
 
