@@ -94,16 +94,7 @@ jobs:
             IP_INFO=$(curl -s -x "$PROXY" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
           fi
           echo "$IP_INFO"
-          echo "$IP_INFO" | python3 -c "
-          import sys, json
-          try:
-              d = json.load(sys.stdin)
-              print(f\\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\\")
-              if d.get('country') != 'BR':
-                  print('⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.')
-          except Exception as e:
-              print('Could not parse IP info:', e)
-          " || true
+          echo "$IP_INFO" | python3 -c 'import sys, json; d=json.load(sys.stdin); print("Country: {}  |  IP: {}  |  Org: {}".format(d.get("country", "unknown"), d.get("ip", "unknown"), d.get("org", "unknown"))); print("⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.") if d.get("country") != "BR" else None' || true
 
       # ⑤ ダウンロード（失敗時は30秒待って無期限に再試行）
       - name: Download video (best quality, remux to mp4)
@@ -142,8 +133,8 @@ jobs:
               break
             else
               STATUS=$?
-              echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 30 seconds..."
-              sleep 30
+              echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 3 seconds..."
+              sleep 3
             fi
           done
         env:
