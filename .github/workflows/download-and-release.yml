@@ -97,15 +97,15 @@ jobs:
           fi
           echo "$IP_INFO"
           echo "$IP_INFO" | python3 -c "
-import sys, json
-try:
-    d = json.load(sys.stdin)
-    print(f\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\")
-    if d.get('country') != 'BR':
-        print('⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.')
-except Exception as e:
-    print('Could not parse IP info:', e)
-" || true
+          import sys, json
+          try:
+              d = json.load(sys.stdin)
+              print(f\"Country: {d.get('country', 'unknown')}  |  IP: {d.get('ip', 'unknown')}  |  Org: {d.get('org', 'unknown')}\")
+              if d.get('country') != 'BR':
+                  print('⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.')
+          except Exception as e:
+              print('Could not parse IP info:', e)
+          " || true
 
       # ⑤ ダウンロード（bestquality・サイズ制限なし・リトライ付き）
       - name: Download video (best quality, remux to mp4)
