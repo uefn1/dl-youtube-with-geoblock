@@ -19,7 +19,6 @@ permissions:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
 
     steps:
       - name: Checkout repository
@@ -97,7 +96,6 @@ jobs:
           echo "--- Connecting to proxy and retrieving exit IP ---"
           EXIT_IP=$(curl --fail --silent --show-error \
             --proxy "$PROXY_FOR_CURL" \
-            --connect-timeout 15 --max-time 30 \
             https://api.ipify.org)
 
           if [ -z "$EXIT_IP" ]; then
@@ -109,7 +107,6 @@ jobs:
           echo "--- Looking up proxy exit IP details through the same proxy ---"
           IP_INFO=$(curl --fail --silent --show-error \
             --proxy "$PROXY_FOR_CURL" \
-            --connect-timeout 15 --max-time 30 \
             "https://ipinfo.io/$EXIT_IP/json")
 
           printf '%s' "$IP_INFO" | EXPECTED_EXIT_IP="$EXIT_IP" python3 -c '
@@ -145,7 +142,7 @@ jobs:
             ATTEMPT=$((ATTEMPT + 1))
             echo "Download attempt #$ATTEMPT"
 
-            if timeout 45m yt-dlp "${COOKIE_ARGS[@]}" \
+            if yt-dlp "${COOKIE_ARGS[@]}" \
               --impersonate chrome \
               --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
               --remote-components ejs:github \
