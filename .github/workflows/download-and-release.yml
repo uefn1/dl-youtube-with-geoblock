@@ -86,15 +86,45 @@ jobs:
         run: |
           echo "Proxy source: ${{ steps.proxy.outputs.PROXY_SOURCE }}"
           echo "Proxy URL (masked): $(echo '${{ steps.proxy.outputs.PROXY_URL }}' | sed 's/:[^@]*@/:***@/')"
-          echo "--- Checking IP via proxy ---"
           PROXY="${{ steps.proxy.outputs.PROXY_URL }}"
-          if [[ "$PROXY" == socks5* ]]; then
-            IP_INFO=$(curl -s --socks5 "${PROXY#socks5://}" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
-          else
-            IP_INFO=$(curl -s -x "$PROXY" --max-time 15 https://ipinfo.io/json || echo '{"error":"failed"}')
+
+          # SOCKS5hを使い、DNS解決もプロキシ側で行う
+          PROXY_FOR_CURL="$PROXY"
+          if [[ "$PROXY_FOR_CURL" == socks5://* ]]; then
+            PROXY_FOR_CURL="socks5h://${PROXY_FOR_CURL#socks5://}"
           fi
-          echo "$IP_INFO"
-          echo "$IP_INFO" | python3 -c 'import sys, json; d=json.load(sys.stdin); print("Country: {}  |  IP: {}  |  Org: {}".format(d.get("country", "unknown"), d.get("ip", "unknown"), d.get("org", "unknown"))); print("⚠️  WARNING: Exit country is NOT Brazil. For BR-only videos you need a Brazilian proxy.") if d.get("country") != "BR" else None' || true
+
+          echo "--- Connecting to proxy and retrieving exit IP ---"
+          EXIT_IP=$(curl --fail --silent --show-error \
+            --proxy "$PROXY_FOR_CURL" \
+            --connect-timeout 15 --max-time 30 \
+            https://api.ipify.org)
+
+          if [ -z "$EXIT_IP" ]; then
+            echo "ERROR: Could not retrieve an exit IP through the proxy."
+            exit 1
+          fi
+          echo "Proxy exit IP: $EXIT_IP"
+
+          echo "--- Looking up proxy exit IP details through the same proxy ---"
+          IP_INFO=$(curl --fail --silent --show-error \
+            --proxy "$PROXY_FOR_CURL" \
+            --connect-timeout 15 --max-time 30 \
+            "https://ipinfo.io/$EXIT_IP/json")
+
+          printf '%s' "$IP_INFO" | EXPECTED_EXIT_IP="$EXIT_IP" python3 -c '
+          import json, os, sys
+          data = json.load(sys.stdin)
+          expected = os.environ["EXPECTED_EXIT_IP"]
+          actual = data.get("ip", "")
+          if actual != expected:
+              print("ERROR: IP lookup mismatch. Expected {}, received {}.".format(expected, actual))
+              sys.exit(1)
+          print("Verified proxy IP: {}".format(actual))
+          print("Country: {} | Org: {}".format(data.get("country", "unknown"), data.get("org", "unknown")))
+          if data.get("country") != "BR':
+            print("WARNING: Exit country is not Brazil; BR-restricted videos may not be accessible.")
+          '
 
       # ⑤ ダウンロード（失敗時は30秒待って無期限に再試行）
       - name: Download video (best quality, remux to mp4)
