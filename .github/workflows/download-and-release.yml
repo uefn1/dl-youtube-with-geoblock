@@ -88,7 +88,9 @@ jobs:
       # Goプログラム内でプロキシ接続・出口IP確認を実施（curl不使用）
       # ⑤ Goでyt-dlpの実行・監視・無期限リトライを管理
       - name: Download video (Go controller)
-        run: go run ./downloader
+        run: |
+          go mod download
+          go run ./downloader
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
           PROXY_URL: ${{ steps.proxy.outputs.PROXY_URL }}
