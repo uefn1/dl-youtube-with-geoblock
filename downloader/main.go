@@ -51,6 +51,10 @@ func main() {
 	args := append([]string{}, cookieArgs...)
 	args = append(args,
 		"--continue",
+		"--retries", "infinite",
+		"--fragment-retries", "infinite",
+		"--extractor-retries", "infinite",
+		"--file-access-retries", "infinite",
 		"--extractor-args", "youtube:player_client=default,-tv,-web_embedded",
 		"--remote-components", "ejs:github",
 		"--proxy", proxyURL,
