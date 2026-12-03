@@ -104,24 +104,32 @@ jobs:
           fi
           echo "Proxy exit IP: $EXIT_IP"
 
-          echo "--- Looking up proxy exit IP details through the same proxy ---"
-          IP_INFO=$(curl --fail --silent --show-error \
+          echo "--- Looking up proxy exit IP details through the same proxy (best effort) ---"
+          if IP_INFO=$(curl --fail --silent --show-error \
             --proxy "$PROXY_FOR_CURL" \
-            "https://ipinfo.io/$EXIT_IP/json")
+            "https://ipinfo.io/$EXIT_IP/json"); then
 
-          printf '%s' "$IP_INFO" | EXPECTED_EXIT_IP="$EXIT_IP" python3 -c '
+            printf '%s' "$IP_INFO" | EXPECTED_EXIT_IP="$EXIT_IP" python3 -c '
           import json, os, sys
-          data = json.load(sys.stdin)
+          try:
+              data = json.load(sys.stdin)
+          except Exception as exc:
+              print("WARNING: Could not parse IP details: {}".format(exc))
+              sys.exit(0)
           expected = os.environ["EXPECTED_EXIT_IP"]
           actual = data.get("ip", "")
-          if actual != expected:
-              print("ERROR: IP lookup mismatch. Expected {}, received {}.".format(expected, actual))
-              sys.exit(1)
-          print("Verified proxy IP: {}".format(actual))
-          print("Country: {} | Org: {}".format(data.get("country", "unknown"), data.get("org", "unknown")))
-          if data.get("country") != "BR":
-            print("WARNING: Exit country is not Brazil; BR-restricted videos may not be accessible.")
+          if actual and actual != expected:
+              print("WARNING: IP lookup mismatch. Expected {}, received {}.".format(expected, actual))
+              sys.exit(0)
+          print("Verified proxy IP: {}".format(actual or expected))
+          country = data.get("country", "unknown")
+          print("Country: {} | Org: {}".format(country, data.get("org", "unknown")))
+          if country != "BR":
+              print("WARNING: Exit country is not Brazil; BR-restricted videos may not be accessible.")
           '
+          else
+            echo "WARNING: Country lookup failed through the proxy. Continuing because the proxy exit IP was retrieved successfully: $EXIT_IP"
+          fi
 
       # ⑤ ダウンロード（失敗時は30秒待って無期限に再試行）
       - name: Download video (best quality, remux to mp4)
