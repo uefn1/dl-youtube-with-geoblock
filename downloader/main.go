@@ -51,7 +51,6 @@ func main() {
 	args := append([]string{}, cookieArgs...)
 	args = append(args,
 		"--continue",
-		"--impersonate", "chrome",
 		"--extractor-args", "youtube:player_client=default,-tv,-web_embedded",
 		"--remote-components", "ejs:github",
 		"--proxy", proxyURL,
