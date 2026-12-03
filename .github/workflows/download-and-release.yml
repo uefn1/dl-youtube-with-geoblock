@@ -89,6 +89,8 @@ jobs:
       # ⑤ Goでyt-dlpの実行・監視・無期限リトライを管理
       - name: Download video (Go controller)
         run: |
+          # Resolve imported packages and generate the required go.sum checksums.
+          go mod tidy
           go mod download
           go run ./downloader
         env:
