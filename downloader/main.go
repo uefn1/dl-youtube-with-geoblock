@@ -30,9 +30,15 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := verifyProxy(proxyURL); err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: proxy verification failed: %v\n", err)
-		os.Exit(1)
+	proxyAttempt := 0
+	for {
+		proxyAttempt++
+		if err := verifyProxy(proxyURL); err == nil {
+			break
+		} else {
+			fmt.Fprintf(os.Stderr, "Proxy verification attempt #%d failed: %v. Retrying in 3 seconds...\n", proxyAttempt, err)
+			time.Sleep(3 * time.Second)
+		}
 	}
 
 	cookieArgs, cleanup, err := prepareCookies(os.Getenv("YOUTUBE_COOKIES"))
