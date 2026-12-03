@@ -37,7 +37,6 @@ func main() {
 			break
 		} else {
 			fmt.Fprintf(os.Stderr, "Proxy verification attempt #%d failed: %v. Retrying immediately (0-second delay)...\n", proxyAttempt, err)
-			time.Sleep(0)
 		}
 	}
 
@@ -108,11 +107,6 @@ func main() {
 			fmt.Printf("Could not start yt-dlp on attempt #%d: %v. Retrying immediately (0-second delay)...\n", attempt, err)
 		}
 
-		select {
-		case <-done:
-			os.Exit(130)
-		case <-done:
-		}
 	}
 }
 
