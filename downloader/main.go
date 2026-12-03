@@ -36,8 +36,8 @@ func main() {
 		if err := verifyProxy(proxyURL); err == nil {
 			break
 		} else {
-			fmt.Fprintf(os.Stderr, "Proxy verification attempt #%d failed: %v. Retrying in 3 seconds...\n", proxyAttempt, err)
-			time.Sleep(3 * time.Second)
+			fmt.Fprintf(os.Stderr, "Proxy verification attempt #%d failed: %v. Retrying immediately (0-second delay)...\n", proxyAttempt, err)
+			time.Sleep(0)
 		}
 	}
 
@@ -103,15 +103,15 @@ func main() {
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			fmt.Printf("yt-dlp attempt #%d failed (exit code: %d). Retrying in 3 seconds...\n", attempt, exitErr.ExitCode())
+			fmt.Printf("yt-dlp attempt #%d failed (exit code: %d). Retrying immediately (0-second delay)...\n", attempt, exitErr.ExitCode())
 		} else {
-			fmt.Printf("Could not start yt-dlp on attempt #%d: %v. Retrying in 3 seconds...\n", attempt, err)
+			fmt.Printf("Could not start yt-dlp on attempt #%d: %v. Retrying immediately (0-second delay)...\n", attempt, err)
 		}
 
 		select {
 		case <-done:
 			os.Exit(130)
-		case <-time.After(3 * time.Second):
+		case <-done:
 		}
 	}
 }
