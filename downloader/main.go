@@ -31,7 +31,7 @@ func main() {
 	}
 
 	if err := verifyProxy(proxyURL); err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: proxy verification failed: %v\\n", err)
+		fmt.Fprintf(os.Stderr, "ERROR: proxy verification failed: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -166,12 +166,12 @@ func verifyProxy(rawProxyURL string) error {
 	if net.ParseIP(ip) == nil {
 		return fmt.Errorf("proxy returned an invalid IP address: %q", ip)
 	}
-	fmt.Printf("Proxy exit IP: %s\\n", ip)
+	fmt.Printf("Proxy exit IP: %s\n", ip)
 
 	fmt.Println("--- Looking up country through the same proxy (best effort) ---")
 	body, err := getText(client, "https://ipinfo.io/"+url.PathEscape(ip)+"/json")
 	if err != nil {
-		fmt.Printf("WARNING: country lookup failed; continuing with verified exit IP: %v\\n", err)
+		fmt.Printf("WARNING: country lookup failed; continuing with verified exit IP: %v\n", err)
 		return nil
 	}
 	var info struct {
@@ -180,14 +180,14 @@ func verifyProxy(rawProxyURL string) error {
 		Org     string `json:"org"`
 	}
 	if err := json.Unmarshal([]byte(body), &info); err != nil {
-		fmt.Printf("WARNING: could not parse country lookup response; continuing: %v\\n", err)
+		fmt.Printf("WARNING: could not parse country lookup response; continuing: %v\n", err)
 		return nil
 	}
 	if info.IP != "" && info.IP != ip {
-		fmt.Printf("WARNING: IP lookup mismatch: expected %s, received %s\\n", ip, info.IP)
+		fmt.Printf("WARNING: IP lookup mismatch: expected %s, received %s\n", ip, info.IP)
 		return nil
 	}
-	fmt.Printf("Verified proxy IP: %s | Country: %s | Org: %s\\n", ip, info.Country, info.Org)
+	fmt.Printf("Verified proxy IP: %s | Country: %s | Org: %s\n", ip, info.Country, info.Org)
 	if info.Country != "BR" {
 		fmt.Println("WARNING: Exit country is not Brazil; BR-restricted videos may not be accessible.")
 	}
