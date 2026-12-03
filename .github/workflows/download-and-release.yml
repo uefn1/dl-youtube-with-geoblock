@@ -29,6 +29,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
       # ① JavaScriptランタイム (Deno) — n challenge / EJS 解決に必須
       - name: Setup Deno
         uses: denoland/setup-deno@v2
@@ -131,47 +136,12 @@ jobs:
             echo "WARNING: Country lookup failed through the proxy. Continuing because the proxy exit IP was retrieved successfully: $EXIT_IP"
           fi
 
-      # ⑤ ダウンロード（失敗時は30秒待って無期限に再試行）
-      - name: Download video (best quality, remux to mp4)
-        run: |
-          COOKIE_FILE="$RUNNER_TEMP/youtube-cookies.txt"
-          COOKIE_ARGS=()
-          if [ -n "${YOUTUBE_COOKIES:-}" ]; then
-            printf '%s' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
-            chmod 600 "$COOKIE_FILE"
-            COOKIE_ARGS=(--cookies "$COOKIE_FILE")
-            echo "Using YouTube cookies from GitHub Actions secret"
-          else
-            echo "YOUTUBE_COOKIES secret is not set; trying without cookies"
-          fi
-
-          ATTEMPT=0
-          while true; do
-            ATTEMPT=$((ATTEMPT + 1))
-            echo "Download attempt #$ATTEMPT"
-
-            if yt-dlp "${COOKIE_ARGS[@]}" \
-              --impersonate chrome \
-              --extractor-args "youtube:player_client=default,-tv,-web_embedded" \
-              --remote-components ejs:github \
-              --proxy "${{ steps.proxy.outputs.PROXY_URL }}" \
-              --geo-bypass-country BR \
-              --xff BR \
-              --sleep-interval 5 \
-              -f "bestvideo+bestaudio/best" \
-              --merge-output-format mp4 \
-              --remux-video mp4 \
-              -o "%(title)s.%(ext)s" \
-              "${{ github.event.inputs.video_url }}"; then
-              echo "Download completed successfully."
-              break
-            else
-              STATUS=$?
-              echo "Download attempt #$ATTEMPT failed (exit code: $STATUS). Retrying in 3 seconds..."
-              sleep 3
-            fi
-          done
+      # ⑤ Goでyt-dlpの実行・監視・無期限リトライを管理
+      - name: Download video (Go controller)
+        run: go run ./downloader
         env:
+          VIDEO_URL: ${{ github.event.inputs.video_url }}
+          PROXY_URL: ${{ steps.proxy.outputs.PROXY_URL }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
 
       # ⑥ 1.9GiB以上の動画を時間ベースでMKV分割（再エンコードなし）
