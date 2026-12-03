@@ -71,7 +71,7 @@ jobs:
             echo "PROXY_SOURCE=custom" >> $GITHUB_OUTPUT
           else
             echo "No custom proxy → starting Cloudflare WARP as SOCKS5"
-            curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+            wget -qO- https://pkg.cloudflareclient.com/pubkey.gpg \
               | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
             echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
               | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
