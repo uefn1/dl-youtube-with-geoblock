@@ -389,11 +389,13 @@ jobs:
             Source: ${{ github.event.inputs.video_url }}
             Proxy: ${{ steps.proxy.outputs.PROXY_SOURCE }}
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Split into MKV segments: ${{ steps.split.outputs.SPLIT }}
+            Adaptive size-based splitting: ${{ steps.split.outputs.SPLIT }}
+            Target size: 1.7 GiB
+            Maximum allowed size: 1.9 GiB
           files: |
-            *.mkv
-            *.mp4
-            *.webm
-          fail_on_unmatched_files: false
+            split_output/*.mkv
+            split_output/*.mp4
+            split_output/*.webm
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
