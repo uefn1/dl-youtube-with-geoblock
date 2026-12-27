@@ -1,0 +1,401 @@
+name: Download YouTube & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: 'YouTube video URL'
+        required: true
+        type: string
+
+      proxy_url:
+        description: 'Optional proxy URL. Leave empty to use Cloudflare WARP.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      # ① Checkout
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ② Python
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # ③ Go
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      # ④ Deno
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # ⑤ FFmpeg
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      # ⑥ yt-dlp + EJS
+      - name: Install yt-dlp + EJS solver
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade yt-dlp yt-dlp-ejs
+
+      # ⑦ PO Token Provider
+      - name: Start PO Token Provider (bgutil)
+        run: |
+          docker run -d --name bgutil-provider --init \
+            -p 127.0.0.1:4416:4416 \
+            brainicism/bgutil-ytdlp-pot-provider
+
+      # ⑧ Proxy
+      - name: Setup proxy (custom or Cloudflare WARP)
+        id: proxy
+        env:
+          CUSTOM_PROXY: ${{ github.event.inputs.proxy_url }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$CUSTOM_PROXY" ]; then
+            echo "Using custom proxy"
+            echo "PROXY_URL=$CUSTOM_PROXY" >> "$GITHUB_OUTPUT"
+            echo "PROXY_SOURCE=custom" >> "$GITHUB_OUTPUT"
+          else
+            echo "Starting Cloudflare WARP"
+
+            wget -qO- https://pkg.cloudflareclient.com/pubkey.gpg \
+              | sudo gpg --yes --dearmor \
+                -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+
+            echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
+              | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+
+            sudo apt-get update
+            sudo apt-get install -y cloudflare-warp
+
+            warp-cli --accept-tos registration new
+            warp-cli --accept-tos mode proxy
+            warp-cli --accept-tos proxy port 40000
+            warp-cli --accept-tos connect
+
+            sleep 5
+
+            echo "PROXY_URL=socks5://127.0.0.1:40000" >> "$GITHUB_OUTPUT"
+            echo "PROXY_SOURCE=warp" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ⑨ Download
+      - name: Download video (Go controller)
+        env:
+          VIDEO_URL: ${{ github.event.inputs.video_url }}
+          PROXY_URL: ${{ steps.proxy.outputs.PROXY_URL }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          set -euo pipefail
+
+          go mod tidy
+          go mod download
+          go run ./downloader
+
+      # ⑩ Adaptive splitting
+      - name: Adaptive size-based MKV splitting
+        id: split
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          # ==========================================
+          # Configuration
+          # ==========================================
+
+          # GitHub Release safety limit: 1.9 GiB
+          LIMIT=$((1900 * 1024 * 1024))
+
+          # Target size: 1.7 GiB
+          TARGET=$((1700 * 1024 * 1024))
+
+          # Maximum recursive split depth
+          MAX_DEPTH=10
+
+          # Minimum segment duration (seconds)
+          MIN_SEG_TIME=5
+
+          # Initial safety factor for adaptive splitting
+          SAFETY_FACTOR=0.80
+
+          # Final output directory
+          OUT_DIR="$GITHUB_WORKSPACE/split_output"
+
+          mkdir -p "$OUT_DIR"
+
+          # ==========================================
+          # Recursive adaptive splitting
+          # ==========================================
+
+          split_recursive() {
+              local INPUT="$1"
+              local PREFIX="$2"
+              local DEPTH="$3"
+
+              local SIZE
+              SIZE=$(stat -c%s "$INPUT")
+
+              echo "=========================================="
+              echo "Checking: $INPUT"
+              echo "Size: $SIZE bytes"
+              echo "Depth: $DEPTH"
+              echo "=========================================="
+
+              # Already within target
+              if [ "$SIZE" -le "$TARGET" ]; then
+                  local BASENAME
+                  BASENAME="${PREFIX}.mkv"
+
+                  echo "Accepted: $SIZE bytes"
+
+                  mv "$INPUT" "$OUT_DIR/$BASENAME"
+
+                  return 0
+              fi
+
+              # Maximum recursion protection
+              if [ "$DEPTH" -ge "$MAX_DEPTH" ]; then
+                  echo "ERROR: Maximum split depth reached"
+                  echo "File: $INPUT"
+                  echo "Size: $SIZE bytes"
+
+                  return 1
+              fi
+
+              # Get video duration
+              local DURATION
+
+              DURATION=$(ffprobe -v error \
+                  -show_entries format=duration \
+                  -of default=noprint_wrappers=1:nokey=1 \
+                  "$INPUT")
+
+              if [ -z "$DURATION" ] || \
+                 [ "$(awk -v d="$DURATION" 'BEGIN { print (d <= 0) }')" -eq 1 ]; then
+                  echo "ERROR: Invalid duration"
+                  return 1
+              fi
+
+              # ==========================================
+              # Adaptive segment duration calculation
+              #
+              # Shorter segment time for oversized files.
+              # Actual output sizes are checked recursively.
+              # ==========================================
+
+              local SEG_TIME
+
+              SEG_TIME=$(awk \
+                  -v d="$DURATION" \
+                  -v s="$SIZE" \
+                  -v t="$TARGET" \
+                  -v f="$SAFETY_FACTOR" \
+                  -v m="$MIN_SEG_TIME" \
+                  'BEGIN {
+                      st = d * (t / s) * f
+                      if (st < m) st = m
+                      printf "%.3f", st
+                  }')
+
+              echo "Duration: $DURATION seconds"
+              echo "Adaptive segment time: $SEG_TIME seconds"
+
+              # Temporary directory
+              local TMP_DIR
+
+              TMP_DIR=$(mktemp -d "$RUNNER_TEMP/split.XXXXXX")
+
+              # ==========================================
+              # Split without re-encoding
+              # ==========================================
+
+              echo "Splitting: $INPUT"
+
+              if ! ffmpeg -hide_banner -loglevel warning \
+                  -i "$INPUT" \
+                  -map 0 \
+                  -c copy \
+                  -f segment \
+                  -segment_format matroska \
+                  -segment_time "$SEG_TIME" \
+                  -reset_timestamps 1 \
+                  "$TMP_DIR/part_%03d.mkv"; then
+
+                  echo "ERROR: FFmpeg splitting failed"
+                  rm -rf "$TMP_DIR"
+                  return 1
+              fi
+
+              # Collect generated segments
+              local PARTS=()
+
+              mapfile -t PARTS < <(
+                  find "$TMP_DIR" \
+                    -maxdepth 1 \
+                    -type f \
+                    -name 'part_*.mkv' \
+                    | sort
+              )
+
+              # ==========================================
+              # Verify splitting progress
+              # ==========================================
+
+              if [ "${#PARTS[@]}" -lt 2 ]; then
+                  echo "ERROR: Splitting did not produce multiple files"
+                  echo "Original size: $SIZE"
+
+                  rm -rf "$TMP_DIR"
+                  return 1
+              fi
+
+              # ==========================================
+              # Process each segment
+              # ==========================================
+
+              local INDEX=0
+
+              for PART in "${PARTS[@]}"; do
+                  local PART_SIZE
+
+                  PART_SIZE=$(stat -c%s "$PART")
+
+                  echo "Generated segment:"
+                  echo "$PART"
+                  echo "Size: $PART_SIZE bytes"
+
+                  # Recursive re-splitting if oversized
+                  split_recursive \
+                      "$PART" \
+                      "${PREFIX}_$(printf '%03d' "$INDEX")" \
+                      "$((DEPTH + 1))"
+
+                  INDEX=$((INDEX + 1))
+              done
+
+              # Remove original only after successful processing
+              rm -f "$INPUT"
+
+              # Cleanup temporary directory
+              rm -rf "$TMP_DIR"
+
+              echo "Completed: $PREFIX"
+          }
+
+          # ==========================================
+          # Process downloaded files
+          # ==========================================
+
+          INPUT_FILES=( *.mp4 *.webm *.mkv )
+
+          if [ "${#INPUT_FILES[@]}" -eq 0 ]; then
+              echo "ERROR: No video files found"
+              exit 1
+          fi
+
+          for INPUT in "${INPUT_FILES[@]}"; do
+              [ -f "$INPUT" ] || continue
+
+              SIZE=$(stat -c%s "$INPUT")
+
+              echo "=========================================="
+              echo "Input: $INPUT"
+              echo "Size: $SIZE bytes"
+              echo "=========================================="
+
+              if [ "$SIZE" -le "$TARGET" ]; then
+                  echo "Under target, keeping original"
+
+                  mv "$INPUT" "$OUT_DIR/$(basename "$INPUT")"
+              else
+                  echo "Oversized file detected"
+
+                  split_recursive \
+                      "$INPUT" \
+                      "${INPUT%.*}" \
+                      0
+              fi
+          done
+
+          # ==========================================
+          # Final verification
+          # ==========================================
+
+          echo "=========================================="
+          echo "Final size verification"
+          echo "=========================================="
+
+          FINAL_FILES=(
+              "$OUT_DIR"/*.mkv
+              "$OUT_DIR"/*.mp4
+              "$OUT_DIR"/*.webm
+          )
+
+          if [ "${#FINAL_FILES[@]}" -eq 0 ]; then
+              echo "ERROR: No final files found"
+              exit 1
+          fi
+
+          for FILE in "${FINAL_FILES[@]}"; do
+              [ -f "$FILE" ] || continue
+
+              SIZE=$(stat -c%s "$FILE")
+
+              echo "$FILE : $SIZE bytes"
+
+              if [ "$SIZE" -gt "$LIMIT" ]; then
+                  echo "ERROR: File exceeds Release limit"
+                  exit 1
+              fi
+          done
+
+          echo "All files passed final size verification"
+
+          echo "SPLIT=true" >> "$GITHUB_OUTPUT"
+
+          ls -lh "$OUT_DIR"
+
+      # ⑪ Release upload
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: download-${{ github.run_id }}
+          name: "YouTube Download ${{ github.run_id }}"
+          body: |
+            Source: ${{ github.event.inputs.video_url }}
+            Proxy: ${{ steps.proxy.outputs.PROXY_SOURCE }}
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Adaptive size-based splitting: ${{ steps.split.outputs.SPLIT }}
+            Target size: 1.7 GiB
+            Maximum allowed size: 1.9 GiB
+          files: |
+            split_output/*.mkv
+            split_output/*.mp4
+            split_output/*.webm
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
