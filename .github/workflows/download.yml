@@ -394,8 +394,6 @@ jobs:
             Maximum allowed size: 1.9 GiB
           files: |
             split_output/*.mkv
-            split_output/*.mp4
-            split_output/*.webm
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
